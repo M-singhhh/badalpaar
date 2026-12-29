@@ -1,4 +1,4 @@
-# BadalPaar (बादल पार, "across the clouds")
+# BadalPaar ("across the clouds")
 
 **Which fields should a field officer visit first, when monsoon cloud hides them from optical satellite maps?**
 
