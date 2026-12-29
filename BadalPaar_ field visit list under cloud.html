@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BadalPaar: field visit list under cloud</title>
+<meta name="claude:search" content="BadalPaar is a demo crop monitoring dashboard on simulated data. It replays a kharif soybean season, estimates NDVI from radar with a small Random Forest, and ranks fields to visit, with notes in English or Hindi. It shows two field maps, a ranked list and charts.">
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9eff2;--card:#fff;--ink:#122b36;--mute:#566d77;--line:#c6d3d9;--acc:#17607d;--flag:#c4380d;--cloud:#d5dde1;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d1b22;--card:#152730;--ink:#e3eef2;--mute:#94abb5;--line:#2d434e;--acc:#6fc0dd;--flag:#ff7a4d;--cloud:#465962}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1b22;--card:#152730;--ink:#e3eef2;--mute:#94abb5;--line:#2d434e;--acc:#6fc0dd;--flag:#ff7a4d;--cloud:#465962}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Mukta,system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:20px 14px}
+h1{font-size:2.6rem;font-weight:800;margin:0;line-height:1.1}h2{font-size:1.15rem;margin:0 0 6px}p{margin:4px 0}
+.mute{color:var(--mute);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
+.cols{display:grid;gap:14px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));align-items:start}
+.maps{display:grid;gap:14px}
+svg{display:block;width:100%;height:auto}svg text{fill:var(--mute);font:12px Mukta,sans-serif}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 -3px var(--acc);font-weight:600}
+button:focus-visible,polygon:focus-visible{outline:3px solid var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+ol{list-style:none;margin:8px 0 0;padding:0;max-height:560px;overflow:auto}
+li button{width:100%;text-align:left;margin-bottom:6px;border-left:5px solid var(--flag)}
+input[type=range]{accent-color:var(--acc)}
+</style>
+</head>
+<body>
+<main>
+<h1>BadalPaar</h1>
+<p>Which soybean fields to visit first when cloud hides the crop.</p>
+<p class="mute">Demo on <strong>simulated data</strong>: an illustrative Sehore (Madhya Pradesh) block, kharif 2025, 48 made-up fields. Not real satellite measurements.</p>
+
+<h2 style="margin-top:16px">Replay the season by radar pass</h2>
+<div class="row" id="dates"></div>
+
+<div class="cols">
+<div class="maps">
+<div class="card"><h2>Optical NDVI (normal map)</h2><p class="mute" id="optNote"></p><svg id="opt" viewBox="0 0 400 300"></svg></div>
+<div class="card"><h2>Radar-estimated NDVI</h2><p class="mute">Outlined fields are flagged. Tap a field.</p><svg id="rad" viewBox="0 0 400 300"></svg>
+<div class="row mute">Low <span style="height:10px;width:140px;background:linear-gradient(90deg,hsl(25 60% 45%),hsl(65 60% 45%),hsl(135 60% 32%))"></span> High</div></div>
+</div>
+
+<div class="card">
+<div class="row" style="justify-content:space-between"><h2>Visit list</h2><span class="row"><button id="en">English</button><button id="hi">हिंदी</button></span></div>
+<label class="mute">Flag if a field is behind its neighbours by at least <strong id="tv"></strong><br><input type="range" id="t" min="0.04" max="0.2" step="0.01" value="0.08"></label>
+<p class="mute">Neighbours means fields sown in the same week.</p>
+<ol id="list"></ol>
+</div>
+</div>
+
+<div class="cols">
+<div class="card"><h2 id="fh"></h2><p class="mute">Solid: radar estimate. Dashed: same-week median. Dots: optical, clear days only.</p><svg id="ts" viewBox="0 0 400 240"></svg></div>
+<div class="card"><h2>Model check on unseen fields</h2><p class="mute" id="mc"></p><svg id="sc" viewBox="0 0 400 300"></svg></div>
+</div>
+
+<div class="card" style="margin-top:14px"><h2>What this does not tell you</h2>
+<p>Radar shows that something changed, not why. Someone still has to check the field.</p>
+<p>A new pass is expected about every 12 days, so this tracks developing problems, not sudden events.</p>
+<p>Satellite crop monitoring already exists in India. This focuses on the visit decision and how sure we are.</p></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let seed=11;const R=()=>{seed=(seed+0x6D2B79F5)|0;let t=Math.imul(seed^seed>>>15,1|seed);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296};
+const G=()=>Math.sqrt(-2*Math.log(R()+1e-9))*Math.cos(6.283*R());
+const day=(m,d)=>Date.UTC(2025,m-1,d)/864e5;
+const P=[["6 Jul",day(7,6),0],["18 Jul",day(7,18),1],["30 Jul",day(7,30),1],["11 Aug",day(8,11),1],["23 Aug",day(8,23),0],["4 Sep",day(9,4),1],["16 Sep",day(9,16),0],["28 Sep",day(9,28),0]];
+const sows=[day(6,18),day(6,25),day(7,2)],sowName=["18 Jun","25 Jun","2 Jul"];
+const curve=d=>.17+.62/(1+Math.exp(-(d-36)/8))-.45/(1+Math.exp(-(d-94)/6));
+const stressed={3:[day(8,1),.24],10:[day(8,18),.2],17:[day(7,20),.18],22:[day(8,25),.26],30:[day(8,5),.22],37:[day(8,20),.17],44:[day(7,28),.2]};
+const sense=(f,t,st)=>{let n=curve(t-f.sow)+f.off+G()*.012;if(st)n-=st[1]*Math.min(1,Math.max(0,(t-st[0])/18));
+ const vv=-13.5+4*n+f.soil+G()*.45,vh=-23+11*n+f.soil*.6+G()*.4;return{n,x:[vv,vh,vh-vv,t-f.sow]}};
+const F=[...Array(48)].map((_,i)=>{const c=Math.floor((i%8)/3);const f={i,id:"F-"+String(i+1).padStart(2,"0"),c,sow:sows[c],off:G()*.022,soil:G()*.35,test:i%4==1||i%8==6};f.s=P.map(p=>sense(f,p[1],stressed[i]));return f});
+
+/* Random Forest regression, trained on clear days of an earlier simulated season */
+const train=[];F.filter(f=>!f.test).forEach(f=>[5,17,30,44,56,68,82,95].forEach(d=>train.push(sense(f,f.sow+d+Math.floor(R()*7),R()<.15?[f.sow+30,.2]:0))));
+const mean=a=>a.reduce((s,r)=>s+r.n,0)/a.length;
+const sse=a=>{const m=mean(a);return a.reduce((s,r)=>s+(r.n-m)**2,0)};
+function tree(d,depth){if(depth>7||d.length<8)return{v:mean(d)};let best;
+ const a=Math.floor(R()*4),ks=[a,(a+1+Math.floor(R()*3))%4];
+ ks.forEach(k=>{for(let j=0;j<12;j++){const th=d[Math.floor(R()*d.length)].x[k],l=d.filter(r=>r.x[k]<=th),r=d.filter(r=>r.x[k]>th);if(l.length<3||r.length<3)continue;const e=sse(l)+sse(r);if(!best||e<best.e)best={e,k,th,l,r}}});
+ return best?{k:best.k,th:best.th,l:tree(best.l,depth+1),r:tree(best.r,depth+1)}:{v:mean(d)}}
+const forest=[...Array(40)].map(()=>tree(train.map(()=>train[Math.floor(R()*train.length)]),0));
+const walk=(t,x)=>"v"in t?t.v:walk(x[t.k]<=t.th?t.l:t.r,x);
+F.forEach(f=>f.s.forEach(s=>s.e=forest.reduce((a,t)=>a+walk(t,s.x),0)/forest.length));
+
+const med=a=>{a=[...a].sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+const M=[0,1,2].map(c=>P.map((_,p)=>({e:med(F.filter(f=>f.c==c).map(f=>f.s[p].e)),n:med(F.filter(f=>f.c==c).map(f=>f.s[p].n))})));
+let pi=5,sel=3,lang="en",T=.08;
+const gap=(f,p)=>M[f.c][p].e-f.s[p].e;
+
+const pts=[];for(let y=0;y<7;y++)for(let x=0;x<9;x++)pts.push([8+x*48+(x%8?G()*7:0),8+y*47.3+(y%6?G()*7:0)]);
+const poly=i=>{const x=i%8,y=i>>3,a=y*9+x;return[a,a+1,a+10,a+9].map(k=>pts[k].join(",")).join(" ")};
+const col=n=>{const k=Math.max(0,Math.min(1,(n-.15)/.65));return`hsl(${25+110*k} 60% ${47-14*k}%)`};
+const shape=(f,fill,st,w)=>`<polygon points="${poly(f.i)}" fill="${fill}" stroke="${st}" stroke-width="${w}" data-i="${f.i}" tabindex="0" role="button" aria-label="${f.id}" style="cursor:pointer"/>`;
+
+function ranked(){return F.map(f=>{const g=gap(f,pi),again=pi>0&&gap(f,pi-1)>=T;
+ return{f,g,again,conf:again?2:g>=T+.06?1:0,score:g*(again?1.5:1)}}).filter(r=>r.g>=T).sort((a,b)=>b.score-a.score)}
+
+function note(r){const g=r.g.toFixed(2),p=P[pi],clear=!p[2],agree=M[r.f.c][pi].n-r.f.s[pi].n>=T;
+ if(lang=="hi")return`इसका स्कोर साथ बोए गए खेतों से ${g} कम है। ${r.again?"लगातार दो रडार पास में यह अंतर दिखा है।":"यह अंतर पहली बार दिखा है।"}${clear?(agree?" साफ़ आसमान वाला नक्शा भी यही दिखाता है।":" साफ़ आसमान वाले नक्शे में इतना अंतर नहीं है।"):""} कारण पता नहीं है, खेत पर जाकर देखें।`;
+ return`Scoring ${g} below fields sown the same week. ${r.again?"Behind on two radar passes in a row.":"First pass showing this gap."}${clear?(agree?" The optical map agrees.":" The optical map shows a smaller gap."):""} Cause unknown, so check the field.`}
+
+function draw(){const p=P[pi],list=ranked(),fl=new Set(list.map(r=>r.f.i));
+ $("dates").innerHTML=P.map((q,i)=>`<button data-p="${i}" aria-pressed="${i==pi}">${q[0]} ${q[2]?"☁️":"☀️"}</button>`).join("");
+ $("optNote").textContent=p[2]?"Cloud on "+p[0]+": no crop score available.":"Clear on "+p[0]+".";
+ $("opt").innerHTML=F.map(f=>shape(f,p[2]?"var(--cloud)":col(f.s[pi].n),f.i==sel?"var(--ink)":"var(--card)",f.i==sel?3:1)).join("")+(p[2]?`<text x="200" y="155" text-anchor="middle" style="font-size:22px;fill:var(--ink)">Hidden by cloud</text>`:"");
+ const order=[...F].sort((a,b)=>(fl.has(a.i)+2*(a.i==sel))-(fl.has(b.i)+2*(b.i==sel)));
+ $("rad").innerHTML=order.map(f=>shape(f,col(f.s[pi].e),f.i==sel?"var(--ink)":fl.has(f.i)?"var(--flag)":"var(--card)",f.i==sel||fl.has(f.i)?4:1)).join("");
+ $("tv").textContent=T.toFixed(2);$("en").setAttribute("aria-pressed",lang=="en");$("hi").setAttribute("aria-pressed",lang=="hi");
+ const C=lang=="hi"?["कम भरोसा","मध्यम भरोसा","ज़्यादा भरोसा"]:["Low confidence","Medium confidence","High confidence"];
+ $("list").innerHTML=list.map((r,k)=>`<li><button data-i="${r.f.i}" aria-pressed="${r.f.i==sel}"><strong>${k+1}. ${r.f.id}</strong> <span class="mute">${C[r.conf]}</span><br><span lang="${lang}">${note(r)}</span></button></li>`).join("")||"<li>No field crosses the flag line on this pass. Lower the line or pick another date.</li>";
+ series()}
+
+const path=(a,X,Y)=>a.map((v,i)=>(i?"L":"M")+X(i)+" "+Y(v)).join("");
+function series(){const f=F[sel],X=i=>40+i*49,Y=v=>205-v*220;
+ $("fh").textContent=`${f.id}, sown ${sowName[f.c]}`;
+ let s=[0,.2,.4,.6,.8].map(v=>`<line x1="35" x2="390" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="8" y="${Y(v)+4}">${v}</text>`).join("");
+ s+=P.map((p,i)=>`<text x="${X(i)}" y="228" text-anchor="middle">${p[0]}</text>`).join("");
+ const up=P.slice(0,pi+1);
+ s+=`<path d="${path(up.map((_,i)=>M[f.c][i].e),X,Y)}" fill="none" stroke="var(--mute)" stroke-width="2" stroke-dasharray="5 4"/><path d="${path(up.map((_,i)=>f.s[i].e),X,Y)}" fill="none" stroke="var(--acc)" stroke-width="3"/>`;
+ s+=up.map((p,i)=>p[2]?"":`<circle cx="${X(i)}" cy="${Y(f.s[i].n)}" r="5" fill="var(--ink)"/>`).join("");
+ $("ts").innerHTML=s}
+
+function check(){const d=[];F.filter(f=>f.test).forEach(f=>f.s.forEach((s,i)=>{if(!P[i][2])d.push(s)}));
+ const mae=d.reduce((a,s)=>a+Math.abs(s.e-s.n),0)/d.length,m=mean(d),r2=1-d.reduce((a,s)=>a+(s.e-s.n)**2,0)/sse(d);
+ $("mc").textContent=`${F.filter(f=>f.test).length} held-out fields, ${d.length} clear-day readings. Average error ${mae.toFixed(3)} NDVI, R² ${r2.toFixed(2)}. These figures describe the simulation only.`;
+ const X=v=>45+v*380,Y=v=>265-v*275;
+ $("sc").innerHTML=`<line x1="${X(0)}" y1="${Y(0)}" x2="${X(.9)}" y2="${Y(.9)}" stroke="var(--mute)" stroke-dasharray="5 4"/>`+[0,.2,.4,.6,.8].map(v=>`<text x="${X(v)}" y="282" text-anchor="middle">${v}</text><text x="15" y="${Y(v)+4}">${v}</text>`).join("")+d.map(s=>`<circle cx="${X(s.n)}" cy="${Y(s.e)}" r="4" fill="var(--acc)" opacity=".7"/>`).join("")+`<text x="220" y="298" text-anchor="middle">Actual NDVI</text><text x="45" y="14">Predicted NDVI</text>`}
+
+function pick(e){const b=e.target.closest("[data-i],[data-p],#en,#hi");if(!b)return;
+ if(b.dataset.p)pi=+b.dataset.p;else if(b.dataset.i)sel=+b.dataset.i;else lang=b.id;draw()}
+document.addEventListener("click",pick);
+document.addEventListener("keydown",e=>{if(e.target.tagName=="polygon"&&(e.key=="Enter"||e.key==" ")){e.preventDefault();pick(e)}});
+$("t").oninput=e=>{T=+e.target.value;draw()};
+check();draw();
+</script>
+</body>
+</html>
